@@ -306,7 +306,183 @@ function clearLines() {
 
   updateUI();
 }
-  
+
+
+// ============================================================
+//  TODO 7: draw()
+//  ─────────────────────────────────────────────────────────
+//  매 프레임 화면을 다시 그립니다.
+//
+//  순서:
+//    ① 배경 지우기 (ctx.fillStyle = '#0f172a' 후 fillRect 전체)
+//    ② board 를 순회하며 null 이 아닌 칸을 drawBlock 으로 그리기
+//    ③ currentPiece 가 있으면 shape 을 순회하며 그리기
+//
+//  이미 배경 지우기(①)는 아래에 작성되어 있습니다.
+// ============================================================
+function draw() {
+  // ① 배경과 격자 그리기
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 0.5;
+  for (let c = 0; c < COLS; c++) {
+    ctx.beginPath();
+    ctx.moveTo(c * BLOCK_SIZE, 0);
+    ctx.lineTo(c * BLOCK_SIZE, canvas.height);
+    ctx.stroke();
+  }
+  for (let r = 0; r < ROWS; r++) {
+    ctx.beginPath();
+    ctx.moveTo(0, r * BLOCK_SIZE);
+    ctx.lineTo(canvas.width, r * BLOCK_SIZE);
+    ctx.stroke();
+  }
+
+  // ② 보드에 고정된 블록 그리기
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (board[r][c] !== null) {
+        drawBlock(c, r, board[r][c]);
+      }
+    }
+  }
+
+  // ③ 현재 떨어지는 블록 그리기
+  if (!currentPiece || gameOver) return;
+
+  for (let row = 0; row < currentPiece.shape.length; row++) {
+    for (let col = 0; col < currentPiece.shape[row].length; col++) {
+      if (currentPiece.shape[row][col] === 1) {
+        drawBlock(currentPiece.x + col, currentPiece.y + row, currentPiece.color);
+      }
+    }
+  }
+}
+
+
+// ============================================================
+//  TODO 8: 키보드 입력 처리
+//  ─────────────────────────────────────────────────────────
+//  ArrowLeft  : 충돌 없으면 currentPiece.x -= 1
+//  ArrowRight : 충돌 없으면 currentPiece.x += 1
+//  ArrowDown  : 충돌 없으면 currentPiece.y += 1
+//               충돌이면  → placePiece() → clearLines() → createPiece()
+//                         → 새 블록도 충돌이면 gameOver = true
+//  ArrowUp    : rotate(currentPiece.shape) 후
+//               충돌 없으면 currentPiece.shape = 회전된 shape
+//               충돌이면 취소 (기존 shape 유지)
+// ============================================================
+document.addEventListener('keydown', (e) => {
+  if (gameOver) return;
+  if (!currentPiece) return;
+
+  switch (e.key) {
+    case 'ArrowLeft':
+      // ArrowLeft: 왼쪽 한 칸이 비어 있으면 이동합니다.
+      e.preventDefault();
+      if (!isCollision(currentPiece, -1, 0)) {
+        currentPiece.x -= 1;
+      }
+      break;
+
+    case 'ArrowRight':
+      // ArrowRight: 오른쪽 한 칸이 비어 있으면 이동합니다.
+      e.preventDefault();
+      if (!isCollision(currentPiece, 1, 0)) {
+        currentPiece.x += 1;
+      }
+      break;
+
+    case 'ArrowDown':
+      // ArrowDown: 한 칸 내리거나, 더 내려갈 수 없으면 블록을 고정합니다.
+      e.preventDefault();
+      if (!isCollision(currentPiece, 0, 1)) {
+        currentPiece.y += 1;
+      } else {
+        placePiece();
+        clearLines();
+        createPiece();
+
+        if (isCollision(currentPiece, 0, 0)) {
+          gameOver = true;
+          showGameOver();
+        }
+      }
+      break;
+
+    case 'ArrowUp':
+      // ArrowUp: 회전한 모양이 충돌하지 않을 때만 적용합니다.
+      e.preventDefault();
+      {
+        const rotatedShape = rotate(currentPiece.shape);
+        if (!isCollision({ ...currentPiece, shape: rotatedShape }, 0, 0)) {
+          currentPiece.shape = rotatedShape;
+        }
+      }
+      break;
+  }
+
+  draw();  // 이동 후 바로 화면 갱신
+});
+
+// ============================================================
+//  TODO 9: gameLoop(timestamp)
+//  ─────────────────────────────────────────────────────────
+//  requestAnimationFrame 으로 반복 호출되는 게임 루프입니다.
+//
+//  동작:
+//    1. gameOver 이면 리턴
+//    2. deltaTime = timestamp - lastTime
+//    3. deltaTime > dropInterval 이면:
+//       a. 충돌 없으면 currentPiece.y += 1
+//       b. 충돌이면:
+//          - placePiece()
+//          - clearLines()
+//          - createPiece()
+//          - 새 블록도 충돌이면 gameOver = true, 오버레이 표시
+//       c. lastTime = timestamp
+//    4. draw()
+//    5. requestAnimationFrame(gameLoop)
+// ============================================================
+function gameLoop(timestamp) {
+  if (gameOver) return;
+
+  // 첫 프레임의 시각을 자동 하강의 기준으로 삼습니다.
+  if (lastTime === 0) lastTime = timestamp;
+  const deltaTime = timestamp - lastTime;
+
+  // 하강 간격이 지나면 한 칸 내리거나 블록을 고정합니다.
+  if (deltaTime >= dropInterval) {
+    if (!isCollision(currentPiece, 0, 1)) {
+      currentPiece.y += 1;
+    } else {
+      placePiece();
+      clearLines();
+      createPiece();
+
+      // 새 블록이 생성 위치에서 막히면 게임을 종료합니다.
+      if (isCollision(currentPiece, 0, 0)) {
+        gameOver = true;
+        showGameOver();
+      }
+    }
+    lastTime = timestamp;
+  }
+
+  draw();
+  if (!gameOver) requestAnimationFrame(gameLoop);
+}
+
+// ============================================================
+//  ■ UI 업데이트 헬퍼 — 이미 완성되어 있습니다
+// ============================================================
+function updateUI() {
+  document.getElementById('scoreDisplay').textContent = score;
+  document.getElementById('levelDisplay').textContent = level;
+  document.getElementById('linesDisplay').textContent = linesCleared;
+}
 
 // ============================================================
 //  ■ 게임 시작 / 재시작 — 이미 완성되어 있습니다
